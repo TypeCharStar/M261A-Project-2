@@ -1,0 +1,379 @@
+---
+title: "Prediction of Median Income of California Residents by Age Using Nonlinear Regression Methods"
+author: "Charlin Duff"
+thanks: "Project repository available at: [https://github.com/TypeCharStar/M261A-Project-2](https://github.com/TypeCharStar/M261A-Project-2)."
+date: today
+date-format: long
+format: pdf
+bibliography: project_references.bib
+nocite: |
+  @*
+link-citations: true
+
+header-includes:
+  - \usepackage{xcolor}
+---
+
+```{r}
+#| include: false
+#| warning: false
+#| message: false
+#| echo: false
+# load libraries
+library(tidyverse)
+library(tidytuesdayR)
+library(patchwork)
+library(ggplot2)
+library(knitr)
+library(dplyr)
+library(minpack.lm)
+library(stats)
+
+med_inc_by_age <- read.csv("C:/Users/charl/med_inc_by_age.csv")
+```
+
+## Introduction
+
+Understanding how income changes with age is important for documenting current economic trends. In addition, the patterns we uncover can help describe how income may fluctuate across ages. This has many impacts across sectors such as deciding who gets aid in public policy decisions, to gaining a better understanding of your target demographic as a business. In this paper, we aim to answer the question: Can median income be predicted from age? 
+
+To answer this question we compare the use of 2 nonlinear regression methods. The first is a parametric nonlinear decay regression, and the second is a nonparametric smooth kernel regression. We limit our analysis to observations representing the median income of California residents in 2024 by age. Once models are fit, we compare their predictive capabilities using MAE, RMSE, and Cross Validated $R^2$ metrics. In our results we find that the kernel regression outperforms the nonlinear decay model for prediction, but we discuss reasons the shape and pattern represented by the nonlinear decay model may be preferable. We then discuss opprotunites for further investigation and extensions of the project.
+
+Throughout the project, we note multiple areas where the assumptions of regression may be violated, and reasons our model may be susceptible to overfitting. While the results look positive, we note they may be overly optimistic, and further investigation beyond this paper is necessary to discern the true relationship between age and median income.
+
+## Data
+
+To answer our research question, we use data from the 2024 U.S. Census ACS PUMS 1-year estimates [@us_census_bureau_2024_acs_pums]. This dataset contains anonymous household & individual-level observations of various population demographic variables. We restrict the dataset to only include individual-level observations from California, and keep only the variable for age (AGEP), annual income from all sources (PINCP), and individual observation weight (PWGTP). We then transform the data to only include individuals aged 18-94 who have an associated observation weight greater than zero. This yields $n = 393,725$ observations. We then take the weighted median income for each age-year to keep as our response variable, for a total of $n = 77$ median observations to be used in our model.
+
+```{r}
+#| echo: false
+#| results: asis
+cat(
+  "\\begin{center}",
+  "\\text{Table 1: Original dataset variables and transformed model variables used in the analysis}",
+  "\\end{center}"
+)
+```
+
+| **Dataset Variables** | Description |
+|-------------------|-----------------------------------------------------|
+| `PINCP` | Annual income from all sources |
+| `AGEP` | Respondent’s age |
+| `PWGTP` | Person weight indicating how many people in the California population are represented by the sampled individual |
+| ------------ | ----------------------------------------------------- |
+| **Model Variables** |  |
+| ----------------------- | -------------------------------------------- |
+| `median_PINCP` | Weighted median annual income from all sources for an age |
+| `AGEP` | Age (18-94) |
+
+The weighted median income uses the Census ACS person weights, which account for the number of people in the California population represented by each sampled individual. By using the weighted median income for each age, instead of the raw median income from the observations, we hope to achieve model estimates that are more representative of the population of California, and not just the sample.
+
+While accounting for person weights may help us control for the unequal selection probability of individuals surveyed in the Census ACS PUMS, there are still a number of concerns that arise from using the ACS PUMS to fit a regression model. Firstly, we cannot be sure that the observations included in the sample are independent since members of the same household or same neighborhoods may be dependent on each other. This means the models’ assumption of independence of error terms will be violated, and any inference should be interpreted cautiously, since results will be overly optimistic, and may not generalize well to the entire population.
+
+We also aggregate the larger dataset by providing one observation of the median income for each age year. This means that all age groups are equally represented in our model data. However, not all age groups are equally represented in the population or have the same number of respondents in the survey sample. So we should be wary that medians calculated from fewer data points may be noisier, and potentially not representative of the entire population of residents of that age in California.
+
+### Methods
+
+## Non Linear Regression Model
+
+First, we fit a nonlinear decay regression model. Our model takes the form: $$Y_i = a + b (X_i - d)e^{-c(X_i-d)} + \varepsilon_i$$ 
+Where:
+
+- $Y_i$ represents the weighted median income of the $i$-th age.
+- $X_i$ represents the $i$-th age.
+- $a$ represents the vertical shift parameter.
+- $b$ represents a vertical stretch parameter.
+- $c$ represents the decay rate coefficient.
+- $d$ represents the horizontal shift parameter.
+- $\varepsilon_i$ represents an additive error term for the $i$-th observation.
+
+We chose this regression function after noticing that the data points followed a similar shape to the decay-type function $f(x) = xe^{-x}$. We added shifting and stretching parameters to allow greater model flexibility to fit the observed data. In this model, we use an additive error term. We recognize that an additive error term may not be the most appropriate choice for this model, since the data demonstrates non-constant variance. For instance, income has a higher variance at some ages (like 40) compared to others (like 19).
+
+To fit the model we use `nlsLM()` function from the `minpack.lm` package [@elzhov_minpack_lm_2023] in R [@r_core_team_2026]. Before fitting the regression model, we had to choose initial values for our parameters $a,b,c,\text{and } d$, which are then numerically optimized. To do so we simply tested different guesses for each initial parameter then re-fit the model to observe how well it fit. This is inadvisable since we used the same data to choose initial parameter values via model fitting that we intend to use for our final model construction and testing. Our model is now at an increased risk for overfitting, and the necessary assumptions to conduct inference have been further violated. A better method would have been to compare the data to the untransformed $f(x) = xe^{-x}$ function and make educated guesses for the shifts and stretches.
+
+## Kernel Regression Model
+
+For our kernel regression model we get estimates, $\hat{Y_i}$, from the following equation:
+
+$$\hat{Y} = \sum_{i=1}^nw(X_i,X)Y_i$$
+Where,
+$$w(X_i,X) = \dfrac{K(X_i,X)}{\sum_{i=1}^nK(X_i,X)}$$
+and $K(X_i,X)$ is our chosen kernel. For this model we chose the Gaussian kernel:
+$$K_h(X_i,X) = \dfrac{1}{\sqrt{2\pi}h}\text{exp}\bigg(-\dfrac{(X-X_i)^2}{2h^2}\bigg)$$
+The parameter $h$ inside the kernel is called the **bandwidth**, and controls the level of smoothing. Higher $h$ indicates higher smoothing. For our project we chose a smoothing parameter of $h=5$, since our observations are sparse, but we still wish to have a quite smooth function. This high $h$ will allow information from more nearby observations to be used when predicting the current observation. 
+
+## Leave-One-Out Cross Validation
+
+To compare our models, we employ the use of Leave-One-Out Cross Validation. To implement this in R, we run a for-loop over the number of observations and begin by splitting the data into a training and testing set. The training set contains $n-1$ observations, while the test set includes the $i$-th observation (based on loop index). Then our models are trained on the training set, applied to the testing set, and predictions for the current test point are stored for later evaluation before moving on to the next point.
+
+## Model Comparison Metrics
+
+To compare how well the nonlinear regression model generalizes to an unseen test point versus the kernel regression model we look at three metrics: Mean Absolute Error, Root Mean Square Prediction Error,  and cross validated $R^2$.
+
+**Mean Absolute Error (MAE)** is calculated via the formula:
+$$\text{MAE} = \dfrac{\Sigma_{i=1}^n|Y_i - \hat{Y_i}|}{n}$$
+ Here $Y_i$ represents the observed weighted median income for the $i$-th age in our test data, and $\hat{Y_i}$ represents our model's predicted weighted median income for $Y_i$. Since we are using leave-one-out cross validation, $n$ is equal to the total number of observations.
+
+ We include MAE in our analysis because it is an easily interpretable metric to use when discussing prediction error. It is simply how far the model's predictions are from the observed values on average. A lower MAE means the model predicts outcomes closer to the actual outcomes on average.
+
+**Root Mean Square Prediction Error (RMSE)** is calculated via the formula:
+ $$\text{RMSE} = \sqrt{\dfrac{\Sigma_{i=1}^n(Y_i - \hat{Y_i})^2}{n}}$$ 
+ Here, once again, $Y_i$ represents the observed weighted median income for the $i$-th age in our test data, and $\hat{Y_i}$ represents our model's prediction for $Y_i$. $n$ represents the number of observations.
+
+RMSE also lets us measure how close our models' predictions are to the observed outcomes. We choose RMSE over mean square error as a metric for consistency and interpretability alongside MAE. Unlike MAE, RMSE punishes larger errors, so including it will give us a better idea of how severe the largest prediction errors are. The lower a model's RMSE, the better it is at predicting outcomes for the test data.
+
+We also compare the models' **cross validated $R^2$** value. Cross validated $R^2$ is calculated via the formula: $$R^2 =1 - \dfrac{SS_{res}}{SS_{tot}} = 1- \dfrac{\Sigma_{i=1}^n(Y_i - \hat{Y_i})^2}{\Sigma_{i=1}^n(Y_i - \bar{Y})^2}$$
+ Here $Y_i$ represents the observed weighted median income for the age in our test data, and $\hat{Y_i}$ represents our model's prediction for $Y_i$. $\bar{Y}$ represents the mean outcome, and $n$ represents the number of observations.
+
+ Cross validated $R^2$ measures the predictive accuracy of a model compared to just predicting the mean for every outcome:
+
+ - $R^2 = 1$: The model predicts our outcome variable perfectly.
+ - $0< R^2 <1$: The model has ($R^2 *100$)% less squared prediction error than the mean response model.
+ - $R^2 = 0$: The model is no better at predicting the outcome than if we were to just predict the mean response $(\bar{Y})$ for every $Y_i$.
+ - $R^2 < 0$: The model performs *worse* than if we were to just predict the mean response for every outcome. It is worth noting that this case is only possible for cross validated $R^2$ not the usual regression coefficient of determination.
+
+{{< pagebreak >}}
+
+## Results
+
+We can visualize how the two models fit the data in the figure below.
+
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+#| output: false
+# nonlinear decay model
+
+# specify regression function
+nls_fit <- minpack.lm::nlsLM(
+  median_PINCP ~ a + b*(AGEP - d) * exp(-c * (AGEP - d)),
+  data = med_inc_by_age,
+  start = list(a = 1, b = 5000, c = 0.05, d = 1)
+)
+med_inc_by_age$nls_pred <- fitted(nls_fit)
+
+summary(nls_fit)
+```
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+
+# Kernel Regression
+bandwidth <- 5
+
+kernel_fit <- ksmooth(
+  x = med_inc_by_age$AGEP,
+  y = med_inc_by_age$median_PINCP,
+  kernel = "normal",
+  bandwidth = bandwidth,
+  x.points = med_inc_by_age$AGEP
+)
+
+med_inc_by_age$kernel_pred <- kernel_fit$y
+
+```
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+#| fig-cap: "Model visualization plot for predicting weighted median income based on age in California. Two models were fit, a 4 parameter, flexible, nonlinear decay regression model, and a Gaussian kernel regression with high smoothing (h=5). Each observation represents the weighted median income for a given age between 18 and 94 in California for 2024"
+# Visualization
+ggplot(med_inc_by_age, aes(x = AGEP, y = median_PINCP)) +
+  geom_point(color="grey40") +
+  geom_line(
+    aes(y = nls_pred, color = "Nonlinear \nDecay Model"),
+    linewidth = 1
+  ) +
+  geom_line(
+    aes(y = kernel_pred, color = "Gaussian Kernel \nRegression (h = 5)\n"),
+    linewidth = 1
+  ) +
+  labs(
+    title = "Weighted Median Income vs Age in California",
+    subtitle = "2024 U.S. Census Individual ACS PUMS Data",
+    x = "Age (years)",
+    y = "Median income ($)",
+    color = "Model"
+  ) +
+  scale_color_manual(
+    values = c(
+      "Nonlinear \nDecay Model" = "maroon2",
+      "Gaussian Kernel \nRegression (h = 5)\n" = "turquoise3"
+    )
+  ) +
+  theme_minimal()
+```
+
+Here we can notice that the nonlinear Regression model provides a smoother function than the kernel regression. The kernel regression fits the points in the dataset well, but we are concerned about how it would generalize to an unseen sample as some of the patterns seem unrealistic. For example, the kernel regression predicts the median income of CA residents in their early 40s is lower than those in their late 30s or late 40s.
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+# Leave-One-Out CV
+n <- nrow(med_inc_by_age)
+
+y <- med_inc_by_age$median_PINCP
+x <- med_inc_by_age$AGEP
+
+nls_loo_pred <- rep(NA_real_, n)
+kernel_loo_pred <- rep(NA_real_, n)
+
+for (i in seq_len(n)) {
+  
+  # Leave observation i out
+  train_data <- med_inc_by_age[-i, ]
+  test_data <- med_inc_by_age[i, ]
+  
+  # Nonlinear decay model
+   nls_fit_i <- nlsLM(
+      median_PINCP ~ a + b * (AGEP - d) * exp(-c * (AGEP - d)),
+      data = train_data,
+      start = list(a = 1, b = 5000, c = 0.05, d = 1))
+  
+    nls_loo_pred[i] <- predict(nls_fit_i, newdata = test_data)
+  
+  # Kernel regression 
+  kernel_fit_i <- ksmooth(
+    x = train_data$AGEP,
+    y = train_data$median_PINCP,
+    kernel = "normal",
+    bandwidth = bandwidth,
+    x.points = test_data$AGEP
+  )
+  
+  kernel_loo_pred[i] <- kernel_fit_i$y
+}
+
+# Add LOO predictions to the data frame
+med_inc_by_age$nls_loo_pred <- nls_loo_pred
+med_inc_by_age$kernel_loo_pred <- kernel_loo_pred
+```
+
+```{r}
+#| echo: false
+#| results: asis
+cat(
+  "\\begin{center}",
+  "\\text{Table 2: Leave-One-Out Cross Validation Results}",
+  "\\end{center}"
+)
+```
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+# performance comparison
+
+calculate_metrics <- function(actual, predicted) {
+  
+  rmse <- sqrt(mean((actual - predicted)^2))
+
+  mae <- mean(abs(actual - predicted))
+
+  r_squared <- 1 - sum((actual - predicted)^2) /
+    sum((actual - mean(actual))^2)
+  
+  data.frame(
+    RMSE = rmse,
+    MAE = mae,
+    R_squared = r_squared
+  )
+}
+
+nls_loo_metrics <- calculate_metrics(
+  y,
+  nls_loo_pred
+)
+
+kernel_loo_metrics <- calculate_metrics(
+  y,
+  kernel_loo_pred
+)
+
+loo_metrics <- rbind(
+  'Nonlinear Regression' = nls_loo_metrics,
+  'Kernel Regression' = kernel_loo_metrics
+)
+
+kable(
+  loo_metrics,
+  digits = 2,
+  col.names = c("RMSE", "MAE", "$R^2_{CV}$"),
+)
+
+```
+
+Here we can see that both models perform quite well for the dataset. The nonlinear regression model performs slightly worse than the kernel regression model on all metrics. The kernel regression model makes less large-magnitude errors, less overall errors, and has lower out-of-sample prediction error.
+
+Even so, if I had to choose between the 2 models, I would prefer the nonlinear decay model...
+
+## Discussion
+
+While the kernel regression model provided better estimates than the nonlinear model, the improvement was minor. The shape and general patterns observed in the nonlinear model seem more realistic than those in the kernel model. I find it hard to believe that if we tried to generalize this model to other years or samples that we would notice an odd dip in the median income of people in their early 40s. A potential extension of this project may look at how these models perform on samples from other years or even states.
+
+Throughout this project we violated, on multiple occasions, the assumptions of regression. Specifically we noted that our observations are likely not independent due to the original sample data, nor is the variance across ages constant due to income variability by age and the unequal number of respondents per age in the original sample.
+
+We can see evidence of this non-constant variance along with LOWESS lines that suggest neither proposed mean function truly captures the underlying relationship between age and median income.
+
+```{r}
+#| echo: false
+#| warning: false
+#| message: false
+#| fig-cap: "Residual vs Fitted values plot for in-sample weighted median income based on age in California. Two models were fit, a 4 parameter, flexible, nonlinear decay regression model, and a Gaussian kernel regression with high smoothing (h=5). Each observation represents the weighted median income for a given age between 18 and 94 in California for 2024"
+
+residual_plot_data <- bind_rows(
+  med_inc_by_age %>%
+    transmute(
+      AGEP,
+      Model = "Nonlinear decay model",
+      Fitted = nls_pred,
+      Residual = median_PINCP - nls_pred
+    ),
+  
+  med_inc_by_age %>%
+    transmute(
+      AGEP,
+      Model = "Kernel regression (h=5)",
+      Fitted = kernel_pred,
+      Residual = median_PINCP - kernel_pred
+    )
+)
+
+ggplot(
+  residual_plot_data,
+  aes(x = Fitted, y = Residual)
+) +
+  geom_point(alpha = 0.75) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
+  geom_smooth(
+    method = "loess",
+    se = FALSE,
+    color = "chartreuse3"
+  ) +
+  facet_wrap(~ Model, ncol = 2) +
+  labs(
+    title = "Residuals vs Fitted Values for Median Income by Age",
+    subtitle = "2024 Census ACS PUMS data",
+    x = "Fitted value ($)",
+    y = "Residual ($)"
+  ) +
+  theme_minimal()
+```
+
+We found this to be interesting. That the models both fit the data well, and make good predictions, despite the violations of the regression assumptions. However, even our prediction results should be taken lightly since the way in which we initialized parameters for our nonlinear decay model introduced selection bias. So model overfitting is a serious possibility here, and further investigation would need to be conducted to see if our models can truly generalize to out-of-sample data. 
+
+Overall this project was a fun introductory exploration into the possibilities of using nonlinear regression methods to model nonlinear relationships. It prompts ideas for future extensions into investigating the relationship between age and median income in California and beyond. 
+
+{{< pagebreak >}}
+
+## References
